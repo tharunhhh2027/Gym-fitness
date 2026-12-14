@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Iron Yard Gym - New Year 2027</title>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@700&family=Barlow:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#10182b;--paper:#eef1f6;--card:#fff;--plate:#1f4fd8;--gold:#ffc629;--muted:#5b657a;--line:#cfd6e4}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.5 Barlow,Arial,sans-serif}
+header{background:var(--ink);color:#fff;padding:36px 16px}
+.wrap{max-width:720px;margin:0 auto}
+h1,h2{font-family:'Barlow Condensed','Arial Narrow',sans-serif;text-transform:uppercase;margin:0;line-height:1}
+h1{font-size:clamp(44px,11vw,80px)}
+h1 span{color:var(--gold)}
+h2{font-size:28px;margin:28px 0 12px}
+main{padding:0 16px 48px}
+#demo{background:var(--gold);padding:8px 16px;text-align:center;font-weight:600}
+.days{display:grid;grid-template-columns:repeat(auto-fill,minmax(88px,1fr));gap:8px}
+.slots{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+button,input{font:inherit;border-radius:6px}
+.pick{background:var(--card);border:2px solid var(--line);color:var(--ink);padding:10px;cursor:pointer}
+.pick b{display:block;font-size:18px}
+.pick small{color:var(--muted)}
+.pick[aria-pressed=true]{background:var(--plate);border-color:var(--plate);color:#fff}
+.pick[aria-pressed=true] small{color:#fff}
+.pick:disabled{opacity:.45;cursor:not-allowed}
+form{display:grid;gap:12px}
+label{display:grid;gap:4px;font-weight:600}
+input{padding:12px;border:2px solid var(--line);width:100%}
+#go{background:var(--gold);border:0;padding:14px;font-weight:600;cursor:pointer}
+#go:disabled{opacity:.6}
+:focus-visible{outline:3px solid var(--plate);outline-offset:2px}
+#msg{min-height:24px;font-weight:600}
+#ticket{background:var(--card);border:2px dashed var(--plate);border-radius:8px;padding:16px;margin-top:8px}
+</style>
+</head>
+<body>
+<div id="demo" hidden>Preview mode: bookings here are not sent to the gym.</div>
+<header><div class="wrap">
+  <h1>New Year<br><span>2027</span> lifts off</h1>
+  <p>Iron Yard Gym. Book a one-hour slot, 1 to 7 January.</p>
+</div></header>
+<main class="wrap">
+  <h2>Pick a day</h2><div class="days" id="days"></div>
+  <h2>Pick a time</h2><div class="slots" id="slots">Loading slots…</div>
+  <h2>Your details</h2>
+  <form id="form" novalidate>
+    <label for="name">Name<input id="name" autocomplete="name" maxlength="60"></label>
+    <label for="phone">Mobile number<input id="phone" type="tel" autocomplete="tel" inputmode="numeric" placeholder="10 digits"></label>
+    <button id="go" type="submit">Book slot</button>
+  </form>
+  <p id="msg" role="status"></p>
+  <div id="ticket" hidden></div>
+</main>
+<script>
+const CAPACITY = 10;
+const DATES = [1,2,3,4,5,6,7].map(d => '2027-01-0' + d);
+const TIMES = ['06:00','07:00','08:00','09:00','17:00','18:00','19:00','20:00'];
+const $ = id => document.getElementById(id);
+const live = typeof google !== 'undefined' && !!(google.script && google.script.run);
+let date = DATES[0], time = null, taken = null;
+const demo = {};
+
+function call(fn, arg) {
+  if (!live) { // preview without a server
+    if (fn === 'getAvailability') return Promise.resolve({ ...demo });
+    const key = arg.date + ' ' + arg.time;
+    demo[key] = (demo[key] || 0) + 1;
+    return Promise.resolve({ id: 'PREVIEW', date: arg.date, time: arg.time });
+  }
+  return new Promise((ok, fail) => {
+    const run = google.script.run.withSuccessHandler(ok).withFailureHandler(fail);
+    arg === undefined ? run[fn]() : run[fn](arg);
+  });
+}
+const day = d => new Date(d + 'T12:00:00+05:30').toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'Asia/Kolkata' });
+const hour = t => { const h = +t.slice(0, 2); return (h % 12 || 12) + ':00 ' + (h < 12 ? 'AM' : 'PM'); };
+
+function button(title, sub, on, off, click) {
+  const b = document.createElement('button');
+  b.type = 'button'; b.className = 'pick'; b.disabled = off;
+  b.setAttribute('aria-pressed', on);
+  const s = document.createElement('b'); s.textContent = title;
+  const m = document.createElement('small'); m.textContent = sub;
+  b.append(s, m); b.onclick = click;
+  return b;
+}
+function render() {
+  $('days').replaceChildren(...DATES.map(d => {
+    const [w, ...rest] = day(d).replace(',', '').split(' ');
+    return button(rest.join(' '), w, d === date, false, () => { date = d; time = null; render(); });
+  }));
+  if (!taken) return;
+  $('slots').replaceChildren(...TIMES.map(t => {
+    const left = CAPACITY - (taken[date + ' ' + t] || 0);
+    const past = Date.parse(date + 'T' + t + ':00+05:30') <= Date.now();
+    return button(hour(t), past ? 'Closed' : left > 0 ? left + ' places left' : 'Full', t === time, past || left <= 0, () => { time = t; render(); });
+  }));
+}
+async function refresh() {
+  try { taken = await call('getAvailability'); render(); }
+  catch (e) { $('slots').textContent = 'Slots could not load. Refresh the page to try again.'; }
+}
+$('form').onsubmit = async e => {
+  e.preventDefault();
+  const name = $('name').value.trim(), phone = $('phone').value.replace(/\D/g, '').slice(-10);
+  const problem = !time ? 'Pick a time first.' : name.length < 2 ? 'Enter your name.' : phone.length !== 10 ? 'Enter a 10-digit mobile number.' : '';
+  $('msg').textContent = problem;
+  if (problem) return;
+  $('go').disabled = true; $('msg').textContent = 'Booking…'; $('ticket').hidden = true;
+  try {
+    const r = await call('book', { date, time, name, phone });
+    $('msg').textContent = 'Slot booked.';
+    $('ticket').textContent = 'Booking ' + r.id + ': ' + day(r.date) + ' at ' + hour(r.time) + '. Take a screenshot and show it at the desk.';
+    $('ticket').hidden = false;
+    time = null;
+  } catch (err) {
+    $('msg').textContent = err.message.replace(/^Error: /, '');
+  }
+  $('go').disabled = false;
+  await refresh();
+};
+$('demo').hidden = live;
+render(); refresh();
+</script>
+</body>
+</html>
